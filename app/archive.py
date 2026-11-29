@@ -149,6 +149,19 @@ class Archive:
     def journal_mode(self) -> str:
         return str(self._conn.execute("PRAGMA journal_mode").fetchone()[0]).lower()
 
+    def readonly_execute(self, sql: str, params: tuple | list = ()) -> list[dict[str, Any]]:
+        """WAL-safe read via a separate read-only connection (dashboard/MCP)."""
+        uri = f"file:{self.path}?mode=ro"
+        conn = sqlite3.connect(uri, uri=True, check_same_thread=False)
+        conn.row_factory = sqlite3.Row
+        try:
+            # Readers should not block writers unduly; query_only is extra safety.
+            conn.execute("PRAGMA query_only=ON")
+            cur = conn.execute(sql, params)
+            return [dict(row) for row in cur.fetchall()]
+        finally:
+            conn.close()
+
     # --- kv / rate-limit persistence ---
 
     def kv_get(self, key: str) -> str | None:

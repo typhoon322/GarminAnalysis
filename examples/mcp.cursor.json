@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "garmin-personal-data": {
+      "command": "python3",
+      "args": ["-m", "app.mcp_server"],
+      "cwd": "/ABSOLUTE/PATH/TO/GarminAnalysis",
+      "env": {
+        "DATA_DIR": "/ABSOLUTE/PATH/TO/GarminAnalysis/data",
+        "GARMIN_FITNESS_DISABLE_NETWORK": "1"
+      }
+    }
+  }
+}

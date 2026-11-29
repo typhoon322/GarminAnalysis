@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="zh-Hans">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'">
+  <title>佳明本地仪表盘</title>
+  <style>
+    :root {
+      --bg: #e8eef2;
+      --ink: #142029;
+      --muted: #5a6b76;
+      --line: #c5d0d8;
+      --accent: #0b6b63;
+      --surface: #f7fafb;
+      --warn: #a93a2c;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      color: var(--ink);
+      font-family: "Avenir Next", "Segoe UI", "PingFang SC", "Noto Sans SC", sans-serif;
+      background:
+        radial-gradient(900px 420px at 0% -10%, #c9dde9 0%, transparent 55%),
+        linear-gradient(180deg, #d9e6ee, var(--bg));
+      line-height: 1.45;
+    }
+    .shell { width: min(1100px, 100%); margin: 0 auto; padding: 20px 16px 48px; }
+    header { display: flex; flex-wrap: wrap; gap: 12px; justify-content: space-between; align-items: end; margin-bottom: 16px; }
+    .eyebrow { margin: 0; letter-spacing: .14em; text-transform: uppercase; font-size: 11px; color: var(--accent); }
+    h1 { margin: 4px 0 0; font-family: "Iowan Old Style", Palatino, "Songti SC", serif; font-size: clamp(26px, 5vw, 34px); }
+    .quiet { color: var(--muted); font-size: 13px; }
+    .ranges { display: flex; gap: 8px; }
+    .ranges a {
+      text-decoration: none; color: var(--ink); border: 1px solid var(--line);
+      background: #fff; padding: 8px 12px; font-size: 14px;
+    }
+    .ranges a.active { background: var(--accent); color: #f3faf8; border-color: var(--accent); }
+    .nav { margin: 0 0 14px; font-size: 14px; }
+    .nav a { color: var(--accent); }
+    .cards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px; }
+    .card {
+      background: color-mix(in srgb, var(--surface) 92%, white);
+      border: 1px solid var(--line); padding: 12px 14px;
+    }
+    .card .label { font-size: 12px; color: var(--muted); }
+    .card .value { font-size: 24px; font-weight: 600; margin-top: 4px; }
+    .panel {
+      background: color-mix(in srgb, var(--surface) 92%, white);
+      border: 1px solid var(--line); padding: 14px; margin: 0 0 12px;
+    }
+    .panel h2 { margin: 0 0 10px; font-family: "Iowan Old Style", Palatino, "Songti SC", serif; font-size: 18px; }
+    .grid2 { display: grid; grid-template-columns: 1.4fr .8fr; gap: 12px; }
+    canvas { width: 100% !important; max-height: 320px; }
+    .empty { padding: 24px; border: 1px dashed var(--line); background: #fff; }
+    .sport-list { list-style: none; margin: 0; padding: 0; }
+    .sport-list li { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+    @media (max-width: 800px) {
+      .cards { grid-template-columns: repeat(2, 1fr); }
+      .grid2 { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <p class="nav"><a href="/">← 分析页</a> · 数据仅读本地 SQLite，不请求佳明</p>
+    <header>
+      <div>
+        <p class="eyebrow">Local SQLite Dashboard</p>
+        <h1>恢复与负荷</h1>
+        <p class="quiet" id="meta">加载中…</p>
+      </div>
+      <div class="ranges" id="ranges">
+        <a href="/dashboard?range=7" data-range="7">7 天</a>
+        <a href="/dashboard?range=30" data-range="30">30 天</a>
+        <a href="/dashboard?range=90" data-range="90">90 天</a>
+      </div>
+    </header>
+
+    <div id="empty" class="empty" hidden>
+      <p>本地归档还没有数据。请先运行：</p>
+      <pre>python -m app.gdpr_import &lt;导出包&gt;
+# 或
+python -m app.sync_cli --api-sync --allow-api-backfill</pre>
+    </div>
+
+    <section id="content" hidden>
+      <div class="cards" id="cards"></div>
+
+      <div class="panel">
+        <h2>1. 恢复总览</h2>
+        <canvas id="recoveryChart" height="120"></canvas>
+      </div>
+
+      <div class="panel">
+        <h2>2. 睡眠阶段</h2>
+        <canvas id="sleepChart" height="120"></canvas>
+      </div>
+
+      <div class="grid2">
+        <div class="panel">
+          <h2>3. 训练负荷与 ACWR</h2>
+          <canvas id="loadChart" height="140"></canvas>
+        </div>
+        <div class="panel">
+          <h2>活动类型（分钟）</h2>
+          <ul class="sport-list" id="sports"></ul>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h2>4. HRV 与静息心率（±1 SD 基线带）</h2>
+        <canvas id="hrvChart" height="140"></canvas>
+      </div>
+    </section>
+  </div>
+
+  <script src="/static/chart.umd.min.js"></script>
+  <script>
+    const BOOT = @@BOOTSTRAP_JSON@@;
+
+    function num(v) {
+      return v == null || Number.isNaN(v) ? "—" : (typeof v === "number" ? (Math.round(v * 10) / 10) : v);
+    }
+
+    function bandDataset(labels, band, label) {
+      if (!band || band.mean == null) return [];
+      const high = labels.map(() => band.high);
+      const low = labels.map(() => band.low);
+      return [
+        { label: label + " +1SD", data: high, borderColor: "rgba(11,107,99,.25)", backgroundColor: "rgba(11,107,99,.08)", fill: "+1", pointRadius: 0, borderWidth: 1 },
+        { label: label + " -1SD", data: low, borderColor: "rgba(11,107,99,.25)", backgroundColor: "rgba(11,107,99,.08)", fill: false, pointRadius: 0, borderWidth: 1 },
+      ];
+    }
+
+    function render(data) {
+      document.querySelectorAll("#ranges a").forEach(a => {
+        a.classList.toggle("active", a.dataset.range === data.range_key);
+      });
+      document.getElementById("meta").textContent =
+        `${data.start} → ${data.end} · 来源 ${data.source} · 生成 ${data.generated_at}`;
+
+      if (data.empty) {
+        document.getElementById("empty").hidden = false;
+        document.getElementById("content").hidden = true;
+        return;
+      }
+      document.getElementById("empty").hidden = true;
+      document.getElementById("content").hidden = false;
+
+      const r = data.recovery;
+      const cards = [
+        ["身体电量", r.body_battery_latest, `均 ${num(r.body_battery_mean)}`],
+        ["HRV", r.hrv_latest, `均 ${num(r.hrv_mean)}`],
+        ["睡眠分数", r.sleep_score_latest, `均 ${num(r.sleep_score_mean)}`],
+        ["静息心率", r.resting_hr_latest, `均 ${num(r.resting_hr_mean)}`],
+      ];
+      document.getElementById("cards").innerHTML = cards.map(([label, value, sub]) =>
+        `<div class="card"><div class="label">${label}</div><div class="value">${num(value)}</div><div class="quiet">${sub}</div></div>`
+      ).join("");
+
+      const labels = r.series.labels;
+      new Chart(document.getElementById("recoveryChart"), {
+        type: "line",
+        data: {
+          labels,
+          datasets: [
+            { label: "身体电量", data: r.series.body_battery, borderColor: "#0b6b63", tension: .25, spanGaps: true },
+            { label: "HRV", data: r.series.hrv, borderColor: "#1c4f7a", tension: .25, spanGaps: true, yAxisID: "y1" },
+            { label: "睡眠分数", data: r.series.sleep_score, borderColor: "#8f6414", tension: .25, spanGaps: true, yAxisID: "y1" },
+            { label: "静息心率", data: r.series.resting_hr, borderColor: "#a93a2c", tension: .25, spanGaps: true },
+          ],
+        },
+        options: {
+          responsive: true,
+          interaction: { mode: "index", intersect: false },
+          scales: {
+            y: { title: { display: true, text: "电量 / RHR" } },
+            y1: { position: "right", grid: { drawOnChartArea: false }, title: { display: true, text: "HRV / 睡眠分" } },
+          },
+        },
+      });
+
+      const s = data.sleep_stages;
+      new Chart(document.getElementById("sleepChart"), {
+        type: "line",
+        data: {
+          labels: s.labels,
+          datasets: [
+            { label: "深睡(s)", data: s.deep_s, fill: true, backgroundColor: "rgba(28,79,122,.55)", borderColor: "#1c4f7a", stack: "stages", tension: .2, spanGaps: true },
+            { label: "浅睡(s)", data: s.light_s, fill: true, backgroundColor: "rgba(11,107,99,.45)", borderColor: "#0b6b63", stack: "stages", tension: .2, spanGaps: true },
+            { label: "REM(s)", data: s.rem_s, fill: true, backgroundColor: "rgba(143,100,20,.45)", borderColor: "#8f6414", stack: "stages", tension: .2, spanGaps: true },
+            { label: "清醒(s)", data: s.awake_s, fill: true, backgroundColor: "rgba(169,58,44,.35)", borderColor: "#a93a2c", stack: "stages", tension: .2, spanGaps: true },
+            { label: "睡眠分数", data: s.sleep_score, borderColor: "#132029", borderWidth: 2, yAxisID: "y1", tension: .25, spanGaps: true },
+          ],
+        },
+        options: {
+          responsive: true,
+          scales: {
+            y: { stacked: true, title: { display: true, text: "秒" } },
+            y1: { position: "right", min: 0, max: 100, grid: { drawOnChartArea: false } },
+          },
+        },
+      });
+
+      const L = data.load;
+      new Chart(document.getElementById("loadChart"), {
+        type: "bar",
+        data: {
+          labels: L.labels,
+          datasets: [
+            { type: "bar", label: "日负荷", data: L.daily_load, backgroundColor: "rgba(11,107,99,.35)", borderColor: "#0b6b63" },
+            { type: "line", label: "ACWR", data: L.acwr, borderColor: "#a93a2c", yAxisID: "y1", tension: .25, spanGaps: true },
+          ],
+        },
+        options: {
+          responsive: true,
+          scales: {
+            y: { title: { display: true, text: "负荷" } },
+            y1: { position: "right", min: 0, suggestedMax: 2, grid: { drawOnChartArea: false }, title: { display: true, text: "ACWR" } },
+          },
+        },
+      });
+      document.getElementById("sports").innerHTML = (L.sport_minutes || []).map(s =>
+        `<li><span>${s.sport}</span><span>${s.minutes} 分</span></li>`
+      ).join("") || "<li class='quiet'>窗口内无活动</li>";
+
+      const H = data.hrv_rhr;
+      new Chart(document.getElementById("hrvChart"), {
+        type: "line",
+        data: {
+          labels: H.labels,
+          datasets: [
+            ...bandDataset(H.labels, H.hrv_band, "HRV"),
+            { label: "HRV", data: H.hrv, borderColor: "#1c4f7a", tension: .25, spanGaps: true },
+            { label: "静息心率", data: H.resting_hr, borderColor: "#a93a2c", yAxisID: "y1", tension: .25, spanGaps: true },
+            ...bandDataset(H.labels, H.rhr_band, "RHR").map(ds => ({ ...ds, yAxisID: "y1" })),
+          ],
+        },
+        options: {
+          responsive: true,
+          scales: {
+            y: { title: { display: true, text: "HRV" } },
+            y1: { position: "right", grid: { drawOnChartArea: false }, title: { display: true, text: "RHR" } },
+          },
+        },
+      });
+    }
+
+    render(BOOT);
+  </script>
+</body>
+</html>

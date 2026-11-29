@@ -29,10 +29,13 @@ from app.coach import (
     offline_coaching,
     sanitize_user_message,
 )
+from app.dashboard import build_dashboard, normalize_dashboard_range
 from app.preview import metric_domains, render_report_html
 from app.sample_data import build_sample_bundle
 
 TEMPLATE = Path(__file__).resolve().parent / "templates" / "index.html"
+DASHBOARD_TEMPLATE = Path(__file__).resolve().parent / "templates" / "dashboard.html"
+STATIC_DIR = Path(__file__).resolve().parent / "static"
 
 
 class UTF8JSONResponse(JSONResponse):
@@ -55,6 +58,17 @@ def _view() -> dict:
     bundle = None
     if user:
         bundle = storage.load_bundle(user["id"])
+    # Prefer SQLite archive when JSON cache is empty (MCP/dashboard source of truth).
+    if not bundle:
+        try:
+            archive = storage.open_archive()
+            try:
+                if archive.has_any_data():
+                    bundle = archive.load_bundle_view()
+            finally:
+                archive.close()
+        except Exception:
+            bundle = None
     if bundle:
         return {"viewing": "garmin", "bundle": bundle, "user": user}
     return {"viewing": "sample", "bundle": build_sample_bundle(), "user": user}
@@ -165,6 +179,30 @@ def _page(range_key: str = "90") -> str:
 def index(request: Request):
     range_key = normalize_range_key(request.query_params.get("range"))
     return HTMLResponse(_page(range_key), headers={"Cache-Control": "no-store"})
+
+
+@app.get("/dashboard", response_class=HTMLResponse)
+def dashboard_page(request: Request):
+    """SQLite-only Chart.js dashboard (no Garmin network on page load)."""
+    range_key = normalize_dashboard_range(request.query_params.get("range"))
+    archive = storage.open_archive()
+    try:
+        payload = build_dashboard(archive, range_key)
+    finally:
+        archive.close()
+    blob = json.dumps(payload, ensure_ascii=False, default=str).replace("<", "\\u003c")
+    html = DASHBOARD_TEMPLATE.read_text(encoding="utf-8").replace("@@BOOTSTRAP_JSON@@", blob)
+    return HTMLResponse(html, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/dashboard")
+def dashboard_api(request: Request):
+    range_key = normalize_dashboard_range(request.query_params.get("range"))
+    archive = storage.open_archive()
+    try:
+        return build_dashboard(archive, range_key)
+    finally:
+        archive.close()
 
 
 @app.get("/favicon.ico")
@@ -439,6 +477,14 @@ def plotly_js():
     path = _plotly_js_path()
     if not path:
         return PlainTextResponse("未找到本地 plotly.min.js。请确认已安装 plotly 包。", status_code=404)
+    return FileResponse(path, media_type="application/javascript", headers={"Cache-Control": "public, max-age=86400"})
+
+
+@app.get("/static/chart.umd.min.js")
+def chart_js():
+    path = STATIC_DIR / "chart.umd.min.js"
+    if not path.is_file():
+        return PlainTextResponse("未找到本地 chart.umd.min.js。", status_code=404)
     return FileResponse(path, media_type="application/javascript", headers={"Cache-Control": "public, max-age=86400"})
 
 

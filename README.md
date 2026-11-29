@@ -29,6 +29,36 @@
 
 - **限流硬约束**：两次 Garmin API 调用间隔 ≥ **15 分钟**；429 退避 `[60,120,240,480]` 秒 + jitter；**10 分钟内第二次 429 → HARD HALT 72 小时**（写入 SQLite，重启仍生效）。核心路径只读，不写 Garmin。
 
+## MCP 服务器（只读 SQLite）
+
+AI 客户端通过 MCP 查询本地归档，**不会调用 Garmin API**。
+
+```bash
+# stdio（Cursor / Claude Desktop）
+.venv/bin/python -m app.mcp_server
+
+# 可选 HTTP（仅本机）
+.venv/bin/python -m app.mcp_server --http --port 8766
+```
+
+配置示例：
+
+- Cursor：复制 [examples/mcp.cursor.json](examples/mcp.cursor.json) 里的 `mcpServers` 段到 Cursor MCP 设置，把路径改成你的绝对路径。
+- Claude Desktop：同理用 [examples/mcp.claude-desktop.json](examples/mcp.claude-desktop.json)。
+
+工具：`garmin_get_day`、`garmin_get_trend`、`garmin_compare_periods`、`garmin_get_baseline`、`garmin_list_activities`、`garmin_get_activity`、`garmin_query`（仅 SELECT）、`garmin_show_chart`。大样本默认省略，需 `include_samples: true`。
+
+建议在 MCP 的 `env` 里设置 `GARMIN_FITNESS_DISABLE_NETWORK=1`，防止误连佳明。
+
+## 本地仪表盘（只读 SQLite）
+
+启动分析服务后打开：
+
+- 仪表盘：<http://127.0.0.1:8765/dashboard?range=30>（`7` / `30` / `90`）
+- JSON：<http://127.0.0.1:8765/api/dashboard?range=30>
+
+面板：恢复总览、睡眠阶段、ACWR/负荷、HRV+RHR（±1 SD 基线带）。页面加载只读本地 SQLite（WAL），不请求佳明。
+
 ## 运行
 
 需要 Python 3.11 或更高版本。在本目录：
@@ -142,7 +172,7 @@ python3 -m venv .venv
 .venv/bin/python -m pytest
 ```
 
-测试使用夹具和示例数据，并设置 `GARMIN_FITNESS_DISABLE_NETWORK=1`，不会连接佳明，也不会请求 DeepSeek。覆盖 ACWR、CTL/ATL/TSB、恢复警报、Personal API 同步（mock）、以及指导文档 N2（15 分钟门控）/ N3（二次 429 HARD HALT）与 GDPR 导入。
+测试使用夹具和示例数据，并设置 `GARMIN_FITNESS_DISABLE_NETWORK=1`，不会连接佳明，也不会请求 DeepSeek。覆盖 ACWR、CTL/ATL/TSB、恢复警报、Personal API 同步（mock）、N2/N3 限流、GDPR 导入、`garmin_query` SQL 白名单、MCP 工具（无网络）、以及仪表盘 SQLite 面板。
 
 ## Android 应用（Jetpack Compose）
 
