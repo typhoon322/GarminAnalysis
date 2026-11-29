@@ -1,0 +1,23 @@
+# 阈值警报规则示例（本地 SQLite，不调用 Garmin API）
+# 运行：.venv/bin/python -m app.alerts --rules examples/alerts/rules.yaml
+
+rules:
+  - id: overreaching_risk
+    type: overreaching
+    enabled: true
+    acwr_threshold: 1.5
+    hrv_streak_days: 3
+    message: "建议降低训练强度（ACWR > 1.5 且 HRV 连续 3 天低于基线）。"
+
+  - id: recovery_window
+    type: recovery_window
+    enabled: true
+    body_battery_max: 40
+    sleep_score_max: 60
+    message: "优先恢复（身体电量夜间充电 < 40 且睡眠分数 < 60）。"
+
+  - id: sync_pipeline_stale
+    type: sync_stale
+    enabled: true
+    max_hours: 48
+    message: "同步管道可能中断（超过 48 小时未成功同步）。"

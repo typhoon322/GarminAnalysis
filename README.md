@@ -59,6 +59,36 @@ AI 客户端通过 MCP 查询本地归档，**不会调用 Garmin API**。
 
 面板：恢复总览、睡眠阶段、ACWR/负荷、HRV+RHR（±1 SD 基线带）。页面加载只读本地 SQLite（WAL），不请求佳明。
 
+## 跨源分析（模块 C）
+
+Garmin 侧只读本地 SQLite；第二源默认用 Oura **本地 fixture**（无需 Oura 账号）：
+
+```bash
+.venv/bin/python -m app.cross_cli correlate \
+  --oura examples/fixtures/oura_daily.json \
+  --metric-a training_load --metric-b readiness \
+  --start 2026-11-01 --end 2026-11-07
+
+.venv/bin/python -m app.cross_cli join \
+  --oura examples/fixtures/oura_daily.json \
+  --start 2026-11-01 --end 2026-11-07
+```
+
+不消耗 Garmin API 限流预算。
+
+## 自动化（模块 D）
+
+```bash
+# 晨报（打印 / SMTP / Webhook）
+.venv/bin/python -m app.briefing --print
+.venv/bin/python -m app.briefing --smtp --dry-run   # 配置见 examples/automation/briefing.env.example
+
+# 阈值规则（≥3 条示例）
+.venv/bin/python -m app.alerts --rules examples/alerts/rules.yaml
+```
+
+运维（HARD HALT 解除、备份、密钥轮换）：[docs/ops.md](docs/ops.md)。
+
 ## 运行
 
 需要 Python 3.11 或更高版本。在本目录：

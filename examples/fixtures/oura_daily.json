@@ -1,0 +1,11 @@
+{
+  "days": [
+    {"date": "2026-11-01", "readiness": 82, "sleep_score": 84, "hrv": 52, "resting_hr": 50, "activity_score": 70},
+    {"date": "2026-11-02", "readiness": 75, "sleep_score": 78, "hrv": 48, "resting_hr": 51, "activity_score": 80},
+    {"date": "2026-11-03", "readiness": 68, "sleep_score": 72, "hrv": 44, "resting_hr": 53, "activity_score": 90},
+    {"date": "2026-11-04", "readiness": 71, "sleep_score": 74, "hrv": 46, "resting_hr": 52, "activity_score": 65},
+    {"date": "2026-11-05", "readiness": 65, "sleep_score": 70, "hrv": 42, "resting_hr": 54, "activity_score": 95},
+    {"date": "2026-11-06", "readiness": 78, "sleep_score": 80, "hrv": 50, "resting_hr": 50, "activity_score": 60},
+    {"date": "2026-11-07", "readiness": 80, "sleep_score": 83, "hrv": 51, "resting_hr": 49, "activity_score": 55}
+  ]
+}
