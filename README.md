@@ -6,6 +6,8 @@
 
 官方说明：<https://developer.garmin.com/gc-developer-program/personal/personal-api/>
 
+开发约束、数据层与功能规划见 [docs/garmin-personal-data-guide.md](docs/garmin-personal-data-guide.md)（约束 → 数据层 → 功能）。
+
 ## 运行
 
 需要 Python 3.11 或更高版本。在本目录：
