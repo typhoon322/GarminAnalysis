@@ -18,7 +18,10 @@ import kotlin.math.max
  * Garmin Connect Personal API client (API Key → bearer token → pull).
  * Blocking OkHttp calls — invoke from an IO dispatcher.
  */
-class GarminSync(private val storage: Storage) {
+class GarminSync(
+    private val storage: Storage,
+    private val rateGate: RateGate? = null,
+) {
     companion object {
         const val BASE_URL_GLOBAL = "https://personal.connectapi.garmin.com"
         const val BASE_URL_CN = "https://personal.connectapi.garmin.cn"
@@ -155,6 +158,9 @@ class GarminSync(private val storage: Storage) {
                 if (response.code == 204) return null
                 val text = response.body?.string().orEmpty()
                 if (!response.isSuccessful) {
+                    if (response.code == 429) {
+                        throw Http429Exception(path, text.take(180))
+                    }
                     throw RuntimeException("HTTP ${response.code} $path: ${text.take(180)}")
                 }
                 if (text.isEmpty()) return null
@@ -186,6 +192,9 @@ class GarminSync(private val storage: Storage) {
         client.newCall(request).execute().use { response ->
             val text = response.body?.string().orEmpty().trim()
             if (!response.isSuccessful) {
+                if (response.code == 429) {
+                    throw Http429Exception(TOKEN_PATH, scrub(text, listOf(apiKey)))
+                }
                 val detail = scrub(text, listOf(apiKey))
                 throw RuntimeException("换取访问令牌失败：HTTP ${response.code} $detail".trim())
             }
@@ -518,6 +527,20 @@ class GarminSync(private val storage: Storage) {
         }
 
         val userIdForRate = user.optString("id", "").ifEmpty { null }
+        if (!skipRateLimit && rateGate != null) {
+            val decision = rateGate.checkBeforeCall()
+            if (!decision.allowed) {
+                return JSONObject()
+                    .put("ok", false)
+                    .put("message", decision.message.ifBlank { decision.reason })
+                    .put("bundle", JSONObject.NULL)
+                    .put("rate_limited", true)
+                    .put("hard_halt", decision.hardHalt)
+                    .put("retry_after_seconds", decision.retryAfterSeconds)
+                    .put("cooldown_seconds", decision.retryAfterSeconds)
+                    .put("can_sync", false)
+            }
+        }
         val rate = if (skipRateLimit) null else storage.syncStateForUser(userIdForRate)
         if (rate != null && rate.optBoolean("rate_limited", false)) {
             return JSONObject()
@@ -554,10 +577,16 @@ class GarminSync(private val storage: Storage) {
 
         val accessToken = try {
             obtainAccessToken(user)
+        } catch (exc: Http429Exception) {
+            rateGate?.record429(endpoint = "token")
+            return fail("换取访问令牌遇到 429：" + scrub(exc.message ?: "", secrets))
+                .put("rate_limited", true)
+                .put("hard_halt", rateGate?.checkBeforeCall()?.hardHalt == true)
         } catch (exc: Exception) {
             return fail("换取访问令牌失败：" + scrub("${exc.javaClass.simpleName} $exc", secrets))
         }
         secrets.add(accessToken)
+        rateGate?.recordApiCall(endpoint = "token")
 
         if (!skipRateLimit && user.has("id") && !user.isNull("id")) {
             try {
@@ -570,9 +599,15 @@ class GarminSync(private val storage: Storage) {
             PersonalApiClient(accessToken, baseUrlFor(user)).use { client ->
                 fetchBundle(client, user, secrets, start, end, mode)
             }
+        } catch (exc: Http429Exception) {
+            val decision = rateGate?.record429(endpoint = "garmin")
+            return fail("读取数据遇到 429：" + (decision?.message ?: scrub(exc.message ?: "", secrets)))
+                .put("rate_limited", true)
+                .put("hard_halt", decision?.hardHalt == true)
         } catch (exc: Exception) {
             return fail("读取数据失败：" + scrub("${exc.javaClass.simpleName} $exc", secrets))
         }
+        rateGate?.recordSuccess(endpoint = "garmin")
 
         val bundle = if (existingBundle != null) {
             SyncPolicy.mergeBundles(existingBundle, incoming)
@@ -615,4 +650,7 @@ class GarminSync(private val storage: Storage) {
         }
         return withMeta(ok(bundle, message))
     }
+
+    class Http429Exception(path: String, detail: String) :
+        RuntimeException("HTTP 429 $path: $detail")
 }

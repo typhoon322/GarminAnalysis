@@ -1,6 +1,6 @@
 package com.garminanalysis.app.ui.components
 
-import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -8,16 +8,23 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.dp
+import com.patrykandpatrick.vico.compose.axis.horizontal.rememberBottomAxis
+import com.patrykandpatrick.vico.compose.axis.vertical.rememberStartAxis
+import com.patrykandpatrick.vico.compose.chart.Chart
+import com.patrykandpatrick.vico.compose.chart.line.lineChart
+import com.patrykandpatrick.vico.compose.chart.scroll.rememberChartScrollSpec
+import com.patrykandpatrick.vico.core.chart.line.LineChart
+import com.patrykandpatrick.vico.core.entry.entryModelOf
+import com.patrykandpatrick.vico.core.entry.entryOf
 import org.json.JSONArray
 
-/** Multi-series line chart from JSONArray numeric series (nulls become gaps). */
+/** Multi-series line chart via Vico from JSONArray numeric series. */
 @Composable
 fun LineChart(
     title: String,
@@ -26,8 +33,61 @@ fun LineChart(
     modifier: Modifier = Modifier,
 ) {
     Column(modifier = modifier.fillMaxWidth()) {
-        Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(bottom = 4.dp))
-        LineChartCanvas(series = series, colors = colors)
+        if (title.isNotBlank()) {
+            Text(
+                title,
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(bottom = 4.dp),
+            )
+        }
+
+        val prepared = remember(series.map { it.first to it.second.toString() }) {
+            series.mapIndexedNotNull { index, (_, arr) ->
+                val points = ArrayList<com.patrykandpatrick.vico.core.entry.FloatEntry>(arr.length())
+                for (i in 0 until arr.length()) {
+                    if (!arr.isNull(i)) {
+                        val y = arr.optDouble(i, Double.NaN)
+                        if (!y.isNaN()) points.add(entryOf(x = i.toFloat(), y = y.toFloat()))
+                    }
+                }
+                if (points.isEmpty()) null
+                else points to colors.getOrElse(index) { Color.Gray }
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(180.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (prepared.isEmpty()) {
+                Text(
+                    "暂无曲线数据",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                val model = remember(prepared) {
+                    entryModelOf(*prepared.map { it.first }.toTypedArray())
+                }
+                val lineSpecs = remember(prepared) {
+                    prepared.map { (_, color) ->
+                        LineChart.LineSpec(lineColor = color.toArgb())
+                    }
+                }
+                Chart(
+                    chart = lineChart(lines = lineSpecs),
+                    model = model,
+                    startAxis = rememberStartAxis(),
+                    bottomAxis = rememberBottomAxis(),
+                    chartScrollSpec = rememberChartScrollSpec(isScrollEnabled = false),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(180.dp),
+                )
+            }
+        }
     }
 }
 
@@ -45,51 +105,3 @@ fun LineChart(
         modifier = modifier,
     )
 }
-
-@Composable
-private fun LineChartCanvas(
-    series: List<Pair<String, JSONArray>>,
-    colors: List<Color>,
-    modifier: Modifier = Modifier,
-) {
-    Canvas(modifier = modifier.fillMaxWidth().height(160.dp)) {
-        val width = size.width
-        val height = size.height
-        val pad = 8f
-        fun valuesOf(arr: JSONArray): List<Float?> {
-            return (0 until arr.length()).map {
-                if (arr.isNull(it)) null else arr.optDouble(it).toFloat()
-            }
-        }
-        val all = series.flatMap { valuesOf(it.second) }.filterNotNull()
-        if (all.isEmpty()) return@Canvas
-        val minV = all.minOrNull()!!
-        val maxV = all.maxOrNull()!!
-        val span = (maxV - minV).takeIf { it > 1e-3f } ?: 1f
-        series.forEachIndexed { idx, (_, arr) ->
-            val vals = valuesOf(arr)
-            if (vals.isEmpty()) return@forEachIndexed
-            val color = colors.getOrElse(idx) { Color.Gray }
-            val path = Path()
-            var started = false
-            val n = vals.size.coerceAtLeast(1)
-            vals.forEachIndexed { i, v ->
-                if (v == null) {
-                    started = false
-                    return@forEachIndexed
-                }
-                val x = pad + (width - 2 * pad) * i / (n - 1).coerceAtLeast(1)
-                val y = height - pad - (v - minV) / span * (height - 2 * pad)
-                if (!started) {
-                    path.moveTo(x, y)
-                    started = true
-                } else {
-                    path.lineTo(x, y)
-                }
-            }
-            drawPath(path, color = color, style = Stroke(width = 3f, cap = StrokeCap.Round))
-        }
-        drawLine(Color.LightGray, Offset(pad, height - pad), Offset(width - pad, height - pad), strokeWidth = 1f)
-    }
-}
-

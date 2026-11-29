@@ -7,9 +7,13 @@ __pycache__/
 *.pyc
 .DS_Store
 
-# Keep Android Kotlin package com.garminanalysis.app.data
+# Keep Android Kotlin packages named .../data/ (otherwise matched by data/)
 !android/app/src/main/java/com/garminanalysis/app/data/
 !android/app/src/main/java/com/garminanalysis/app/data/**
+!android/app/src/main/java/com/garminanalysis/app/ui/data/
+!android/app/src/main/java/com/garminanalysis/app/ui/data/**
+!android/app/src/test/java/com/garminanalysis/app/ui/data/
+!android/app/src/test/java/com/garminanalysis/app/ui/data/**
 android/.gradle/
 android/.gradle-home/
 android/**/build/

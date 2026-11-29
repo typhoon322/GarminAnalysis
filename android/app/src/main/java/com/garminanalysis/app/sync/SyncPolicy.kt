@@ -14,9 +14,10 @@ import org.json.JSONObject
  * Defaults: 20 minutes between syncs, 12 syncs per Shanghai calendar day.
  */
 object SyncPolicy {
-    const val DEFAULT_MIN_INTERVAL_MINUTES = 20
+    /** Align with guide N2 (15-minute Garmin API floor). Soft UI default; RateGate enforces hard floor. */
+    const val DEFAULT_MIN_INTERVAL_MINUTES = 15
     const val DEFAULT_DAILY_CAP = 12
-    val MIN_INTERVAL_BOUNDS = 5 to 180
+    val MIN_INTERVAL_BOUNDS = 15 to 180
     val DAILY_CAP_BOUNDS = 1 to 48
     const val BACKFILL_DAYS = 90
     const val DELTA_OVERLAP_DAYS = 2
