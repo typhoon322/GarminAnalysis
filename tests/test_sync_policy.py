@@ -104,7 +104,7 @@ def test_rate_limit_blocks_too_soon_with_chinese_message():
         last_sync_at="2026-11-26T11:50:00+08:00",
         sync_day="2026-11-26",
         sync_count_today=1,
-        min_interval_minutes=20,
+        min_interval_minutes=15,
         daily_cap=12,
         now=now,
     )
@@ -112,7 +112,7 @@ def test_rate_limit_blocks_too_soon_with_chinese_message():
     assert status["rate_limited"] is True
     assert status["cooldown_seconds"] > 0
     assert "过于频繁" in status["message"]
-    assert "20" in status["message"]
+    assert "15" in status["message"]
 
 
 def test_rate_limit_blocks_daily_cap():
@@ -121,7 +121,7 @@ def test_rate_limit_blocks_daily_cap():
         last_sync_at="2026-11-26T08:00:00+08:00",
         sync_day="2026-11-26",
         sync_count_today=12,
-        min_interval_minutes=20,
+        min_interval_minutes=15,
         daily_cap=12,
         now=now,
     )
@@ -135,7 +135,7 @@ def test_rate_limit_resets_on_new_shanghai_day():
         last_sync_at="2026-11-26T08:00:00+08:00",
         sync_day="2026-11-26",
         sync_count_today=12,
-        min_interval_minutes=20,
+        min_interval_minutes=15,
         daily_cap=12,
         now=now,
     )

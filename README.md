@@ -8,6 +8,27 @@
 
 开发约束、数据层与功能规划见 [docs/garmin-personal-data-guide.md](docs/garmin-personal-data-guide.md)（约束 → 数据层 → 功能）。
 
+## 数据层与同步（优先读）
+
+- **本地归档**：`data/archive.sqlite3`（SQLite WAL）。表：`daily_summary`、`sleep`、`hrv`、`activities`、`activity_details`、`sync_log`，以及限流键值表 `kv`。
+- **冷启动默认走 GDPR**（不打 API）：
+
+```bash
+.venv/bin/python -m app.gdpr_import ~/Downloads/garmin-export.zip
+# 或
+.venv/bin/python -m app.sync_cli --gdpr ~/Downloads/garmin-export.zip
+```
+
+- **独立同步 CLI**（不要嵌进 MCP/仪表盘进程里跑）：
+
+```bash
+.venv/bin/python -m app.sync_cli --api-sync
+# 归档为空时的 API 回填必须显式允许：
+.venv/bin/python -m app.sync_cli --api-sync --allow-api-backfill
+```
+
+- **限流硬约束**：两次 Garmin API 调用间隔 ≥ **15 分钟**；429 退避 `[60,120,240,480]` 秒 + jitter；**10 分钟内第二次 429 → HARD HALT 72 小时**（写入 SQLite，重启仍生效）。核心路径只读，不写 Garmin。
+
 ## 运行
 
 需要 Python 3.11 或更高版本。在本目录：
@@ -65,7 +86,8 @@ curl -X POST 'https://personal.connectapi.garmin.com/personalapitoken-service/pe
 | --- | --- |
 | `data/secrets.json` | 每个配置的 Personal API Key、可选的年龄和心率，以及 DeepSeek 密钥 |
 | `data/tokens/<配置>/bearer.json` | 由 API Key 换得的访问令牌缓存 |
-| `data/cache/<配置>/bundle.json` | 同步下来并整理过的活动与每日数据 |
+| `data/cache/<配置>/bundle.json` | 可选 JSON 桥接缓存（分析页仍可读） |
+| `data/archive.sqlite3` | 权威本地归档（WAL；同步 CLI / 仪表盘 / 后续 MCP 共用） |
 
 密钥文件按 `0600` 写入（只允许当前系统用户读写），目录按 `0700`。`.gitignore` 已忽略 `data/`、`.env` 和 `.venv/`。
 
@@ -120,7 +142,7 @@ python3 -m venv .venv
 .venv/bin/python -m pytest
 ```
 
-测试使用夹具和示例数据，并设置 `GARMIN_FITNESS_DISABLE_NETWORK=1`，不会连接佳明，也不会请求 DeepSeek。覆盖 ACWR、CTL/ATL/TSB、恢复警报，以及带 mock 令牌与 JSON fixture 的 Personal API 同步路径。
+测试使用夹具和示例数据，并设置 `GARMIN_FITNESS_DISABLE_NETWORK=1`，不会连接佳明，也不会请求 DeepSeek。覆盖 ACWR、CTL/ATL/TSB、恢复警报、Personal API 同步（mock）、以及指导文档 N2（15 分钟门控）/ N3（二次 429 HARD HALT）与 GDPR 导入。
 
 ## Android 应用（Jetpack Compose）
 

@@ -415,6 +415,40 @@ def load_bundle(user_id: str) -> dict | None:
 
 def save_bundle(user_id: str, bundle: dict) -> None:
     write_private_json(bundle_path(user_id), bundle)
+    # Keep SQLite archive in sync when JSON cache is written (optional bridge).
+    try:
+        save_archive_from_bundle(user_id, bundle)
+    except Exception:
+        pass
+
+
+def archive_path() -> Path:
+    from app.archive import default_archive_path
+
+    return default_archive_path(data_dir())
+
+
+def open_archive():
+    from app.archive import open_default_archive
+
+    ensure_private_dir(data_dir())
+    return open_default_archive(data_dir())
+
+
+def save_archive_from_bundle(user_id: str, bundle: dict) -> None:
+    """Incremental merge of a sync bundle into the shared SQLite WAL archive."""
+    assert_user_id(user_id)
+    archive = open_archive()
+    try:
+        archive.merge_bundle_days_and_activities(bundle)
+        archive.append_sync_log(
+            endpoint="bundle_merge",
+            status="ok",
+            detail=f"user={user_id}",
+            last_synced_date=(bundle.get("sync_end") if isinstance(bundle, dict) else None),
+        )
+    finally:
+        archive.close()
 
 
 def athlete_profile_path(user_id: str) -> Path:

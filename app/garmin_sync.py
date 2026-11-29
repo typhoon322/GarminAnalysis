@@ -85,6 +85,7 @@ def public_sync_result(result: dict) -> dict:
     }
     for key in (
         "rate_limited",
+        "hard_halt",
         "retry_after_seconds",
         "cooldown_seconds",
         "last_sync_at",
@@ -189,6 +190,13 @@ class PersonalApiClient:
 
     def get(self, path: str, *, params: dict | None = None) -> Any:
         response = self._client.get(path, params=params)
+        if response.status_code == 429:
+            retry_after = response.headers.get("Retry-After")
+            raise GarminRateLimited(
+                f"HTTP 429 {path}",
+                retry_after=_parse_retry_after(retry_after),
+                path=path,
+            )
         if response.status_code == 204:
             return None
         if not response.is_success:
@@ -197,6 +205,24 @@ class PersonalApiClient:
         if not response.content:
             return None
         return response.json()
+
+
+class GarminRateLimited(RuntimeError):
+    """Raised on HTTP 429 so the sync CLI / rate gate can apply backoff or HARD HALT."""
+
+    def __init__(self, message: str, *, retry_after: float | None = None, path: str = ""):
+        super().__init__(message)
+        self.retry_after = retry_after
+        self.path = path
+
+
+def _parse_retry_after(raw: str | None) -> float | None:
+    if raw is None or str(raw).strip() == "":
+        return None
+    try:
+        return float(str(raw).strip())
+    except ValueError:
+        return None
 
 
 def exchange_token(
@@ -540,7 +566,20 @@ def fetch_bundle(
     return bundle, warnings
 
 
-def sync_account(user: dict, *, existing: dict | None = None, skip_rate_limit: bool = False) -> dict:
+def sync_account(
+    user: dict,
+    *,
+    existing: dict | None = None,
+    skip_rate_limit: bool = False,
+    archive=None,
+    rate_gate=None,
+    write_json_cache: bool = True,
+) -> dict:
+    """Pull from Personal API (read-only) and merge into SQLite (+ optional JSON cache).
+
+    Prefer the standalone ``python -m app.sync_cli`` entrypoint. Dashboard may call
+    this helper but must share the same SQLite rate gate.
+    """
     blocked = _blocked()
     if blocked:
         return blocked
@@ -548,6 +587,20 @@ def sync_account(user: dict, *, existing: dict | None = None, skip_rate_limit: b
     secrets = [api_key]
     if not api_key:
         return _fail("这个配置没有 Personal API Key。请在页面里重新保存。")
+
+    if rate_gate is not None and not skip_rate_limit:
+        decision = rate_gate.check_before_call()
+        if not decision.allowed:
+            return {
+                "ok": False,
+                "message": decision.message or "同步过于频繁。",
+                "bundle": None,
+                "rate_limited": True,
+                "hard_halt": decision.hard_halt,
+                "retry_after_seconds": decision.retry_after_seconds,
+                "cooldown_seconds": decision.retry_after_seconds,
+                "can_sync": False,
+            }
 
     rate = None if skip_rate_limit else storage.sync_state_for_user(user.get("id"))
     if rate and rate.get("rate_limited"):
@@ -570,6 +623,8 @@ def sync_account(user: dict, *, existing: dict | None = None, skip_rate_limit: b
             existing = storage.load_bundle(user["id"])
         except storage.StorageError:
             existing = None
+        if existing is None and archive is not None and archive.has_any_data():
+            existing = archive.load_bundle_view()
 
     start, end, mode = sync_window(
         existing=existing,
@@ -583,22 +638,58 @@ def sync_account(user: dict, *, existing: dict | None = None, skip_rate_limit: b
     except Exception as exc:
         return _fail("换取访问令牌失败：" + _scrub(f"{type(exc).__name__} {exc}", secrets))
 
-    # Count any attempt that reaches Garmin so retries cannot hammer the API.
     if not skip_rate_limit and user.get("id"):
         try:
             storage.record_sync_attempt(user["id"])
         except storage.StorageError:
             pass
 
+    if rate_gate is not None:
+        rate_gate.record_api_call(endpoint="sync_session", status="started")
+
     try:
         with PersonalApiClient(access_token, base_url=base_url_for(user)) as client:
             incoming, warnings = fetch_bundle(
                 client, user, secrets, start=start, end=end, sync_mode=mode
             )
+    except GarminRateLimited as exc:
+        if rate_gate is not None:
+            decision = rate_gate.record_429(
+                endpoint=exc.path or "garmin",
+                retry_after_header=exc.retry_after,
+            )
+            return {
+                "ok": False,
+                "message": decision.message,
+                "bundle": None,
+                "rate_limited": True,
+                "hard_halt": decision.hard_halt,
+                "retry_after_seconds": decision.retry_after_seconds,
+                "can_sync": False,
+            }
+        return _fail("佳明返回 429 限流：" + _scrub(str(exc), secrets))
     except Exception as exc:
         return _fail("读取数据失败：" + _scrub(f"{type(exc).__name__} {exc}", secrets))
 
+    if rate_gate is not None:
+        rate_gate.record_success(endpoint="sync_session")
+
     bundle = merge_bundles(existing, incoming) if existing else incoming
+
+    if archive is not None:
+        archive.merge_bundle_days_and_activities(bundle)
+    elif user.get("id"):
+        try:
+            storage.save_archive_from_bundle(user["id"], bundle)
+        except Exception:
+            pass
+
+    if write_json_cache and user.get("id"):
+        try:
+            storage.save_bundle(user["id"], bundle)
+        except storage.StorageError:
+            pass
+
     hard = [w for w in warnings if "失败" in w and not _is_optional_missing(w)]
     window_label = f"{start.isoformat()} 至 {end.isoformat()}"
     result_meta = {
@@ -620,11 +711,11 @@ def sync_account(user: dict, *, existing: dict | None = None, skip_rate_limit: b
         ok.update(result_meta)
         return ok
     if mode == "backfill":
-        message = f"已完成首次回填（{window_label}），并写入本机缓存。"
+        message = f"已完成首次回填（{window_label}），并写入本机 SQLite 归档。"
     else:
         message = (
             f"已增量同步（{window_label}，含约 {DELTA_OVERLAP_DAYS} 天重叠以防延迟上传），"
-            "并合并进本机缓存。"
+            "并合并进本机 SQLite 归档。"
         )
     ok = _ok(bundle, message)
     ok.update(result_meta)

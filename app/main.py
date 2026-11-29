@@ -267,14 +267,24 @@ def coach():
 
 @app.post("/api/sync")
 def sync():
+    """UI-triggered sync shares the SQLite rate gate; prefer ``python -m app.sync_cli``."""
     user = storage.active_user()
     if not user:
         raise storage.StorageError("还没有当前配置。先在页面里保存 Personal API Key。")
-    result = garmin_sync.sync_account(user)
-    if result.get("ok") and result.get("bundle"):
+    archive = storage.open_archive()
+    try:
+        from app.rate_gate import RateGate
+
+        gate = RateGate(archive)
+        result = garmin_sync.sync_account(user, archive=archive, rate_gate=gate)
+    finally:
+        archive.close()
+    # save_bundle also merges into SQLite; sync_account already wrote when ok.
+    if result.get("ok") and result.get("bundle") and not result["bundle"].get("_archived"):
         storage.save_bundle(user["id"], result["bundle"])
     public = garmin_sync.public_sync_result(result)
-    # Always refresh rate-limit status for the UI after a sync attempt.
+    if "hard_halt" in result:
+        public["hard_halt"] = result["hard_halt"]
     public["sync"] = storage.sync_state_for_user(user["id"])
     return public
 

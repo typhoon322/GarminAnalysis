@@ -1,7 +1,7 @@
 """Sync rate limits and incremental bundle merge.
 
 Limits are local guards against hammering Garmin Personal API.
-Defaults: 20 minutes between syncs, 12 syncs per Shanghai calendar day.
+Authoritative floor (guide N2): 15 minutes between Garmin API calls.
 """
 
 from __future__ import annotations
@@ -10,10 +10,11 @@ from datetime import date, datetime, timedelta
 from typing import Any
 
 from app.clock import SHANGHAI, iso_sh, now_sh, today_sh
+from app.rate_gate import MIN_INTERVAL_SECONDS
 
-DEFAULT_MIN_INTERVAL_MINUTES = 20
+DEFAULT_MIN_INTERVAL_MINUTES = MIN_INTERVAL_SECONDS // 60  # 15 — guide Constraint B / N2
 DEFAULT_DAILY_CAP = 12
-MIN_INTERVAL_BOUNDS = (5, 180)
+MIN_INTERVAL_BOUNDS = (15, 180)  # never softer than the 15-minute floor
 DAILY_CAP_BOUNDS = (1, 48)
 BACKFILL_DAYS = 90
 DELTA_OVERLAP_DAYS = 2
