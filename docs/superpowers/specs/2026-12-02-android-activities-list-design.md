@@ -1,7 +1,7 @@
 # Android: Activities List Inner Page
 
 **Date:** 2026-12-02  
-**Status:** Approved (design dialogue) — pending user review of this file  
+**Status:** Design dialogue approved — awaiting user review of this written spec  
 **Approach:** A — lightweight overlay page stack (no Navigation Compose, no new bottom tab)
 
 ## Goals
