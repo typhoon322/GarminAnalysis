@@ -8,7 +8,9 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.garminanalysis.app.analysis.Analysis
 import android.net.Uri
+import com.garminanalysis.app.archive.ActivityNormalizer
 import com.garminanalysis.app.archive.AlertEngine
+import com.garminanalysis.app.archive.ArchiveCoverage
 import com.garminanalysis.app.archive.ArchiveRepository
 import com.garminanalysis.app.archive.Briefing
 import com.garminanalysis.app.archive.BundleAssembler
@@ -81,6 +83,25 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     var alerts by mutableStateOf<List<String>>(emptyList())
         private set
 
+    var archiveCoverage by mutableStateOf(
+        ArchiveCoverage.fromBounds(
+            earliest = null,
+            latest = null,
+            dailyCount = 0,
+            sleepCount = 0,
+            hrvCount = 0,
+            activityCount = 0,
+            lastUpdatedAt = null,
+            lastEvent = null,
+            today = Clock.todaySh(),
+        ),
+    )
+        private set
+
+    /** Recent activities for the detail tab (newest first). */
+    var recentActivities by mutableStateOf<List<JSONObject>>(emptyList())
+        private set
+
     init {
         migrateLegacyIfNeeded()
         refreshAll()
@@ -118,6 +139,21 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val gate = rateGate.checkBeforeCall()
         hardHaltMessage = if (gate.hardHalt) gate.message else null
         gateMessage = if (!gate.allowed && !gate.hardHalt) gate.message else null
+        archiveCoverage = try {
+            archive.coverage()
+        } catch (_: Exception) {
+            ArchiveCoverage.fromBounds(
+                earliest = null,
+                latest = null,
+                dailyCount = 0,
+                sleepCount = 0,
+                hrvCount = 0,
+                activityCount = 0,
+                lastUpdatedAt = null,
+                lastEvent = null,
+                today = Clock.todaySh(),
+            )
+        }
         refreshReport()
         refreshChat()
     }
@@ -148,9 +184,21 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }
             val lastSync = syncState.optString("last_sync_at").ifBlank { null }
             alerts = AlertEngine.evaluate(report, lastSync)
+            // Prefer Room (full history), always emit canonical JSON for UI.
+            recentActivities = try {
+                archive.allActivities()
+                    .map { ActivityNormalizer.fromEntity(it).toJson() }
+                    .sortedByDescending { it.optString("date") + " " + it.optString("start_time") }
+            } catch (_: Exception) {
+                val arr = bundle.optJSONArray("activities") ?: JSONArray()
+                (0 until arr.length())
+                    .mapNotNull { arr.optJSONObject(it)?.let { o -> ActivityNormalizer.fromAnyJson(o)?.toJson() } }
+                    .sortedByDescending { it.optString("date") + " " + it.optString("start_time") }
+            }
         } catch (e: Exception) {
             statusMessage = e.message ?: "报告刷新失败"
             report = Analysis.analyze(SampleData.buildSampleBundle(), rangeKey)
+            recentActivities = emptyList()
         }
     }
 

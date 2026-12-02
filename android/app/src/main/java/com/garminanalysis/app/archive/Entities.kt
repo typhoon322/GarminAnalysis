@@ -53,6 +53,8 @@ data class HrvEntity(
     @ColumnInfo(name = "last_night_avg") val lastNightAvg: Double? = null,
     @ColumnInfo(name = "weekly_avg") val weeklyAvg: Double? = null,
     val status: String? = null,
+    @ColumnInfo(name = "baseline_low") val baselineLow: Double? = null,
+    @ColumnInfo(name = "baseline_high") val baselineHigh: Double? = null,
     @ColumnInfo(name = "raw_json") val rawJson: String? = null,
     @ColumnInfo(name = "updated_at") val updatedAt: String,
 )

@@ -59,10 +59,45 @@ class ArchiveRepository(private val dao: ArchiveDao) : GateStore {
     fun allActivities(): List<ActivityEntity> = dao.allActivities()
     fun hardHaltUntil(): String? = kvGet(RateGate.KV_HARD_HALT_UNTIL)
 
+    fun coverage(today: java.time.LocalDate = Clock.todaySh()): ArchiveCoverage {
+        val dates = listOfNotNull(
+            dao.minDailyDate(),
+            dao.maxDailyDate(),
+            dao.minSleepDate(),
+            dao.maxSleepDate(),
+            dao.minHrvDate(),
+            dao.maxHrvDate(),
+            dao.minActivityDate(),
+            dao.maxActivityDate(),
+        ).filter { it.length >= 10 }.map { it.take(10) }.sorted()
+        val log = dao.latestSyncLog()
+        return ArchiveCoverage.fromBounds(
+            earliest = dates.firstOrNull(),
+            latest = dates.lastOrNull(),
+            dailyCount = dao.countDaily(),
+            sleepCount = dao.countSleep(),
+            hrvCount = dao.countHrv(),
+            activityCount = dao.countActivities(),
+            lastUpdatedAt = dao.maxUpdatedAt() ?: log?.createdAt,
+            lastEvent = ArchiveCoverage.eventLabel(log?.endpoint) ?: log?.status,
+            today = today,
+        )
+    }
+
     fun upsertDaily(row: DailySummaryEntity) = dao.upsertDaily(row)
     fun upsertSleep(row: SleepEntity) = dao.upsertSleep(row)
     fun upsertHrv(row: HrvEntity) = dao.upsertHrv(row)
-    fun upsertActivity(row: ActivityEntity) = dao.upsertActivity(row)
+
+    fun upsertActivity(row: ActivityEntity) {
+        val canonical = ActivityNormalizer.fromEntity(row)
+        val merged = ActivityNormalizer.merge(dao.getActivity(row.activityId), canonical, row.updatedAt)
+        dao.upsertActivity(merged)
+    }
+
+    fun upsertCanonicalActivity(canonical: ActivityNormalizer.Canonical, at: String = Clock.isoSh()) {
+        val merged = ActivityNormalizer.merge(dao.getActivity(canonical.activityId), canonical, at)
+        dao.upsertActivity(merged)
+    }
 
     fun upsertFromBundle(bundle: JSONObject, at: String = Clock.isoSh()) {
         val days = bundle.optJSONArray("days") ?: JSONArray()
@@ -77,7 +112,8 @@ class ArchiveRepository(private val dao: ArchiveDao) : GateStore {
                     date = date,
                     steps = day.optDoubleOrNull("steps"),
                     restingHr = day.optDoubleOrNull("resting_hr"),
-                    stressAvg = day.optDoubleOrNull("stress_avg"),
+                    stressAvg = day.optDoubleOrNull("stress")
+                        ?: day.optDoubleOrNull("stress_avg"),
                     bodyBatteryHigh = day.optDoubleOrNull("body_battery_high"),
                     bodyBatteryLow = day.optDoubleOrNull("body_battery_low"),
                     bodyBattery = day.optDoubleOrNull("body_battery"),
@@ -102,13 +138,15 @@ class ArchiveRepository(private val dao: ArchiveDao) : GateStore {
                     ),
                 )
             }
-            if (day.has("hrv") || day.has("last_night_avg")) {
+            if (day.has("hrv") || day.has("last_night_avg") || day.has("hrv_baseline_low")) {
                 hrvRows.add(
                     HrvEntity(
                         date = date,
                         lastNightAvg = day.optDoubleOrNull("hrv") ?: day.optDoubleOrNull("last_night_avg"),
                         weeklyAvg = day.optDoubleOrNull("weekly_avg"),
                         status = day.optString("hrv_status").ifBlank { null },
+                        baselineLow = day.optDoubleOrNull("hrv_baseline_low"),
+                        baselineHigh = day.optDoubleOrNull("hrv_baseline_high"),
                         rawJson = day.toString(),
                         updatedAt = at,
                     ),
@@ -120,28 +158,11 @@ class ArchiveRepository(private val dao: ArchiveDao) : GateStore {
         if (hrvRows.isNotEmpty()) dao.upsertHrvList(hrvRows)
 
         val activities = bundle.optJSONArray("activities") ?: JSONArray()
-        val actRows = mutableListOf<ActivityEntity>()
         for (i in 0 until activities.length()) {
             val a = activities.optJSONObject(i) ?: continue
-            val id = a.optString("activity_id").ifBlank { a.optString("id") }
-            if (id.isBlank()) continue
-            actRows.add(
-                ActivityEntity(
-                    activityId = id,
-                    startTime = a.optString("start_time").ifBlank { null },
-                    date = a.optString("date").ifBlank { null },
-                    sport = a.optString("sport").ifBlank { a.optString("type").ifBlank { null } },
-                    name = a.optString("name").ifBlank { null },
-                    duration = a.optDoubleOrNull("duration"),
-                    distance = a.optDoubleOrNull("distance"),
-                    avgHr = a.optDoubleOrNull("avg_hr"),
-                    trainingLoad = a.optDoubleOrNull("training_load") ?: a.optDoubleOrNull("activityTrainingLoad"),
-                    rawJson = a.toString(),
-                    updatedAt = at,
-                ),
-            )
+            val canonical = ActivityNormalizer.fromAnyJson(a) ?: continue
+            upsertCanonicalActivity(canonical, at)
         }
-        if (actRows.isNotEmpty()) dao.upsertActivities(actRows)
     }
 
     companion object {

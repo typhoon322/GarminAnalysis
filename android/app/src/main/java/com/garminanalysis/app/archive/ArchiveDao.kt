@@ -64,6 +64,9 @@ interface ArchiveDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     fun upsertActivities(rows: List<ActivityEntity>)
 
+    @Query("SELECT * FROM activities WHERE activity_id = :id LIMIT 1")
+    fun getActivity(id: String): ActivityEntity?
+
     @Query("SELECT * FROM activities ORDER BY date ASC, start_time ASC")
     fun allActivities(): List<ActivityEntity>
 
@@ -82,12 +85,48 @@ interface ArchiveDao {
     @Query("SELECT COUNT(*) FROM sleep")
     fun countSleep(): Int
 
+    @Query("SELECT COUNT(*) FROM hrv")
+    fun countHrv(): Int
+
     @Query("SELECT COUNT(*) FROM activities")
     fun countActivities(): Int
+
+    @Query("SELECT MIN(date) FROM daily_summary")
+    fun minDailyDate(): String?
 
     @Query("SELECT MAX(date) FROM daily_summary")
     fun maxDailyDate(): String?
 
+    @Query("SELECT MIN(date) FROM sleep")
+    fun minSleepDate(): String?
+
     @Query("SELECT MAX(date) FROM sleep")
     fun maxSleepDate(): String?
+
+    @Query("SELECT MIN(date) FROM hrv")
+    fun minHrvDate(): String?
+
+    @Query("SELECT MAX(date) FROM hrv")
+    fun maxHrvDate(): String?
+
+    @Query("SELECT MIN(date) FROM activities")
+    fun minActivityDate(): String?
+
+    @Query("SELECT MAX(date) FROM activities")
+    fun maxActivityDate(): String?
+
+    @Query(
+        """
+        SELECT MAX(u) FROM (
+          SELECT MAX(updated_at) AS u FROM daily_summary
+          UNION ALL SELECT MAX(updated_at) FROM sleep
+          UNION ALL SELECT MAX(updated_at) FROM hrv
+          UNION ALL SELECT MAX(updated_at) FROM activities
+        )
+        """,
+    )
+    fun maxUpdatedAt(): String?
+
+    @Query("SELECT * FROM sync_log ORDER BY id DESC LIMIT 1")
+    fun latestSyncLog(): SyncLogEntity?
 }

@@ -88,9 +88,8 @@ object Normalize {
             val stamp = dateOf(node) ?: continue
             var duration = num(node.opt("duration"))
             if (duration == null) duration = num(node.opt("durationInSeconds"))
+            duration = com.garminanalysis.app.archive.ActivityUnits.toSeconds(duration)
             if (duration == null) continue
-            if (duration > 1_000_000) duration /= 1000.0
-            if (duration <= 0 || duration > 48 * 3600) continue
             if (
                 (!node.has("activityId") || node.isNull("activityId")) &&
                 (!node.has("activityUUID") || node.isNull("activityUUID")) &&
@@ -120,17 +119,22 @@ object Normalize {
                 seen.add(activityId)
             }
             var distance = num(node.opt("distance"))
-            if (distance == null) distance = num(node.opt("distanceInMeters")) ?: 0.0
+            if (distance == null) distance = num(node.opt("distanceInMeters"))
+            distance = com.garminanalysis.app.archive.ActivityUnits.toMeters(distance) ?: 0.0
             fun putNum(obj: JSONObject, key: String, v: Double?) {
                 if (v != null) obj.put(key, v) else obj.put(key, JSONObject.NULL)
             }
             val row = JSONObject()
                 .put("id", activityId ?: JSONObject.NULL)
+                .put("activity_id", activityId ?: JSONObject.NULL)
                 .put("name", (node.opt("activityName") ?: node.opt("name") ?: "").toString())
                 .put("type", sport)
+                .put("sport", sport)
                 .put("date", stamp)
                 .put("duration_s", duration)
+                .put("duration", duration)
                 .put("distance_m", maxOf(0.0, distance))
+                .put("distance", maxOf(0.0, distance))
             putNum(row, "avg_hr", first(node, listOf("averageHR", "avgHr", "averageHeartRate")))
             putNum(row, "max_hr", first(node, listOf("maxHR", "maxHr", "maxHeartRate")))
             putNum(row, "training_load", first(node, listOf("activityTrainingLoad", "trainingLoad")))
@@ -193,6 +197,15 @@ object Normalize {
         val fields = mutableMapOf<String, Any?>("sleep_seconds" to seconds)
         val score = sleepScore(source)
         if (score != null && score in 0.0..100.0) fields["sleep_score"] = score
+        fun stage(keys: List<String>): Double? {
+            var value = first(source, keys) ?: return null
+            if (value > 100_000) value /= 1000.0
+            return if (value in 0.0..(16 * 3600.0)) value else null
+        }
+        stage(listOf("deepSleepSeconds", "deepSleepTimeInSeconds"))?.let { fields["deep_s"] = it }
+        stage(listOf("lightSleepSeconds", "lightSleepTimeInSeconds"))?.let { fields["light_s"] = it }
+        stage(listOf("remSleepSeconds", "remSleepTimeInSeconds"))?.let { fields["rem_s"] = it }
+        stage(listOf("awakeSleepSeconds", "awakeDurationInSeconds"))?.let { fields["awake_s"] = it }
         return fields
     }
 

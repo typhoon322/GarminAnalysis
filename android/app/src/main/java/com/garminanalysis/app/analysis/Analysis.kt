@@ -875,10 +875,15 @@ object Analysis {
             put("hrv_suppressed", false)
             jsonPut(this, "sleep_7d_hours", null)
             jsonPut(this, "sleep_last_hours", null)
+            jsonPut(this, "sleep_score", null)
             put("sleep_short", false)
             jsonPut(this, "body_battery", null)
             jsonPut(this, "stress_7d", null)
             jsonPut(this, "steps_7d", null)
+            jsonPut(this, "deep_last_h", null)
+            jsonPut(this, "light_last_h", null)
+            jsonPut(this, "rem_last_h", null)
+            jsonPut(this, "awake_last_h", null)
             jsonPut(this, "hr_max", null)
             jsonPut(this, "hr_max_source", null)
             jsonPut(this, "intensity", null)
@@ -896,6 +901,11 @@ object Analysis {
             put("hrv_low", JSONArray())
             put("hrv_high", JSONArray())
             put("sleep_hours", JSONArray())
+            put("sleep_score", JSONArray())
+            put("deep_h", JSONArray())
+            put("light_h", JSONArray())
+            put("rem_h", JSONArray())
+            put("awake_h", JSONArray())
             put("body_battery", JSONArray())
             put("stress", JSONArray())
             put("weeks", JSONArray())
@@ -1111,8 +1121,20 @@ object Analysis {
             if (seconds == null) null else seconds / 3600.0
         }
         val batterySeries = ordered.map { toFloat(jsonGet(dayMap[it], "body_battery")) }
-        val stressSeries = ordered.map { toFloat(jsonGet(dayMap[it], "stress")) }
+        val stressSeries = ordered.map { stamp ->
+            toFloat(jsonGet(dayMap[stamp], "stress"))
+                ?: toFloat(jsonGet(dayMap[stamp], "stress_avg"))
+        }
         val stepsSeries = ordered.map { toFloat(jsonGet(dayMap[it], "steps")) }
+        val sleepScoreSeries = ordered.map { toFloat(jsonGet(dayMap[it], "sleep_score")) }
+        fun stageHours(key: String) = ordered.map { stamp ->
+            toFloat(jsonGet(dayMap[stamp], key))?.div(3600.0)
+        }
+        val deepSeries = stageHours("deep_s")
+        val lightSeries = stageHours("light_s")
+        val remSeries = stageHours("rem_s")
+        val awakeSeries = stageHours("awake_s")
+        val lastSleepScore = sleepScoreSeries.asReversed().firstOrNull { it != null }
 
         val rhr = rhrStatus(rhrSeries)
         val hrv = hrvStatus(hrvSeries)
@@ -1237,9 +1259,14 @@ object Analysis {
             put("hrv_suppressed", hrv.optBoolean("suppressed"))
             jsonPut(this, "sleep_7d_hours", roundVal(jsonGet(sleep, "mean7"), 2))
             jsonPut(this, "sleep_last_hours", roundVal(jsonGet(sleep, "last"), 2))
+            jsonPut(this, "sleep_score", roundVal(lastSleepScore, 0))
             put("sleep_short", sleep.optBoolean("short"))
             jsonPut(this, "body_battery", roundVal(battery, 1))
             jsonPut(this, "stress_7d", roundVal(stressMean, 1))
+            jsonPut(this, "deep_last_h", roundVal(deepSeries.asReversed().firstOrNull { it != null }, 2))
+            jsonPut(this, "light_last_h", roundVal(lightSeries.asReversed().firstOrNull { it != null }, 2))
+            jsonPut(this, "rem_last_h", roundVal(remSeries.asReversed().firstOrNull { it != null }, 2))
+            jsonPut(this, "awake_last_h", roundVal(awakeSeries.asReversed().firstOrNull { it != null }, 2))
             jsonPut(this, "steps_7d", roundVal(stepsMean, 0))
             jsonPut(this, "hr_max", roundVal(hrMax, 1))
             jsonPut(this, "hr_max_source", hrSource)
@@ -1326,6 +1353,11 @@ object Analysis {
                     put("hrv_low", seriesRound(hrvLowSeries, 1))
                     put("hrv_high", seriesRound(hrvHighSeries, 1))
                     put("sleep_hours", seriesRound(sleepSeries, 2))
+                    put("sleep_score", seriesRound(sleepScoreSeries, 0))
+                    put("deep_h", seriesRound(deepSeries, 2))
+                    put("light_h", seriesRound(lightSeries, 2))
+                    put("rem_h", seriesRound(remSeries, 2))
+                    put("awake_h", seriesRound(awakeSeries, 2))
                     put("body_battery", seriesRound(batterySeries, 1))
                     put("stress", seriesRound(stressSeries, 1))
                     put("weeks", weeks(viewDates, viewActivities))

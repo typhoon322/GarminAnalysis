@@ -17,14 +17,14 @@ import java.io.File
         ActivityDetailsEntity::class,
         SyncLogEntity::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = false,
 )
 abstract class ArchiveDatabase : RoomDatabase() {
     abstract fun dao(): ArchiveDao
 
     companion object {
-        const val SCHEMA_VERSION = 1
+        const val SCHEMA_VERSION = 2
         const val DB_NAME = "archive.sqlite3"
 
         @Volatile

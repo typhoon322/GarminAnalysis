@@ -74,9 +74,19 @@ def _day(value: Any) -> str | None:
     if value is None:
         return None
     text = str(value).strip()
+    if not text:
+        return None
     if len(text) >= 10 and text[4] == "-" and text[7] == "-":
         return text[:10]
-    m = re.match(r"(\d{4})[/-](\d{1,2})[/-](\d{1,2})", text)
+    # Unix epoch seconds / millis (GDPR summarizedActivities beginTimestamp)
+    if len(text) >= 10 and text.isdigit():
+        from datetime import datetime, timezone, timedelta
+
+        n = int(text)
+        ms = n if n >= 10_000_000_000 else n * 1000
+        sh = timezone(timedelta(hours=8))
+        return datetime.fromtimestamp(ms / 1000.0, tz=sh).date().isoformat()
+    m = re.search(r"(\d{4})[/-](\d{1,2})[/-](\d{1,2})", text)
     if m:
         return f"{int(m.group(1)):04d}-{int(m.group(2)):02d}-{int(m.group(3)):02d}"
     return None

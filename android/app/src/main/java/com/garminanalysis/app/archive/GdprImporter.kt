@@ -342,13 +342,7 @@ object GdprImporter {
 
     private fun dayOf(value: Any?): String? {
         if (value == null || value == JSONObject.NULL) return null
-        val text = value.toString().trim()
-        if (text.length >= 10 && text[4] == '-' && text[7] == '-') return text.take(10)
-        val m = Regex("""(\d{4})[/-](\d{1,2})[/-](\d{1,2})""").find(text) ?: return null
-        val y = m.groupValues[1].toInt()
-        val mo = m.groupValues[2].toInt()
-        val d = m.groupValues[3].toInt()
-        return "%04d-%02d-%02d".format(y, mo, d)
+        return ActivityNormalizer.extractDate(value.toString())
     }
 
     private fun num(value: Any?): Double? {
@@ -381,43 +375,18 @@ object GdprImporter {
                 day = dayOf(pick(obj, "startTimeLocal", "startTimeGMT", "beginTimestamp", "Start Time"))
             }
 
-            val activityId = pick(obj, "activityId", "activityUUID", "Activity ID", "activity_id", "id")
-            val looksActivity = "activit" in lower || activityId != null
+            val looksActivity = "activit" in lower ||
+                pick(obj, "activityId", "activityUUID", "Activity ID", "activity_id") != null
             if (looksActivity) {
-                var duration = num(pick(obj, "duration", "durationInSeconds", "Elapsed Duration", "duration_s", "movingDuration"))
-                if (duration != null && duration > 0) {
-                    if (duration > 1_000_000) duration /= 1000.0
-                    val sportRaw = pick(obj, "activityType", "sport", "Activity Type")
-                    val sport = when (sportRaw) {
-                        is JSONObject ->
-                            sportRaw.optString("typeKey").ifBlank {
-                                sportRaw.opt("typeId")?.toString().orEmpty()
-                            }.ifBlank { null }
-                        null -> null
-                        else -> sportRaw.toString().ifBlank { null }
-                    }
-                    val id = activityId?.toString()?.ifBlank { null }
-                    if (id != null) {
-                        repo.upsertActivity(
-                            ActivityEntity(
-                                activityId = id,
-                                startTime = pick(obj, "startTimeLocal", "startTimeGMT", "Start Time")?.toString(),
-                                date = day,
-                                sport = sport,
-                                name = pick(obj, "activityName", "name", "Activity Name")?.toString(),
-                                duration = duration,
-                                distance = num(pick(obj, "distance", "distanceInMeters", "Distance")),
-                                avgHr = num(pick(obj, "averageHR", "avgHR", "avg_hr", "Average Heart Rate")),
-                                trainingLoad = num(
-                                    pick(obj, "activityTrainingLoad", "training_load", "Training Load"),
-                                ),
-                                rawJson = obj.toString(),
-                                updatedAt = at,
-                            ),
-                        )
-                        activities++
-                        continue
-                    }
+                // Ensure date is present for the normalizer when only startTime / beginTimestamp exists.
+                if (!obj.has("date") && day != null) obj.put("date", day)
+                val canonical = ActivityNormalizer.fromAnyJson(obj)?.let { c ->
+                    if (c.date == null && day != null) c.copy(date = day) else c
+                }
+                if (canonical != null) {
+                    repo.upsertCanonicalActivity(canonical, at)
+                    activities++
+                    continue
                 }
             }
 
@@ -460,6 +429,14 @@ object GdprImporter {
                         lastNightAvg = num(pick(obj, "lastNightAvg", "hrvValue", "hrv", "last_night_avg")),
                         weeklyAvg = num(pick(obj, "weeklyAvg", "weekly_avg")),
                         status = pick(obj, "status", "Status")?.toString(),
+                        baselineLow = num(
+                            obj.optJSONObject("baseline")?.opt("balancedLow")
+                                ?: pick(obj, "hrv_baseline_low", "balancedLow", "baselineLow"),
+                        ),
+                        baselineHigh = num(
+                            obj.optJSONObject("baseline")?.opt("balancedUpper")
+                                ?: pick(obj, "hrv_baseline_high", "balancedUpper", "baselineUpper"),
+                        ),
                         rawJson = obj.toString(),
                         updatedAt = at,
                     ),

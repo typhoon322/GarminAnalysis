@@ -191,6 +191,29 @@ def _sleep_fields(node: dict) -> dict:
     score = _sleep_score(source)
     if score is not None and 0 <= score <= 100:
         fields["sleep_score"] = score
+
+    def _stage(keys: tuple[str, ...]):
+        value = _first(source, keys)
+        if value is None:
+            return None
+        if value > 100_000:
+            value = value / 1000.0
+        if value < 0 or value > 16 * 3600:
+            return None
+        return value
+
+    deep = _stage(("deepSleepSeconds", "deepSleepTimeInSeconds"))
+    light = _stage(("lightSleepSeconds", "lightSleepTimeInSeconds"))
+    rem = _stage(("remSleepSeconds", "remSleepTimeInSeconds"))
+    awake = _stage(("awakeSleepSeconds", "awakeDurationInSeconds"))
+    if deep is not None:
+        fields["deep_s"] = deep
+    if light is not None:
+        fields["light_s"] = light
+    if rem is not None:
+        fields["rem_s"] = rem
+    if awake is not None:
+        fields["awake_s"] = awake
     return fields
 
 
