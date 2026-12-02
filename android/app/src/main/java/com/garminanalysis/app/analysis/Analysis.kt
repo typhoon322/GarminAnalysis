@@ -91,6 +91,13 @@ object Analysis {
         "stair_climbing" to "爬楼",
         "rowing" to "划船",
         "indoor_rowing" to "室内划船",
+        "alpine_skiing" to "高山滑雪",
+        "resort_skiing" to "雪场滑雪",
+        "cross_country_skiing_ws" to "越野滑雪",
+        "cross_country_skiing" to "越野滑雪",
+        "snowboarding" to "单板滑雪",
+        "backcountry_skiing" to "滑雪（野外）",
+        "skate_skiing" to "双板滑冰式滑雪",
     )
 
     val RANGE_KEYS = listOf("today", "7", "30", "90", "all")
